@@ -28,7 +28,9 @@ class MatrimonioResumenModel extends MatrimonioResumen {
       idMatrimonio: _texto(data['idMatrimonio']),
       idProyecto: _texto(data['idProyecto']),
       nombreProyecto: nombreProyecto,
-      fechaMatrimonio: DateTime.tryParse(_texto(data['fechaMatrimonio'])),
+      fechaMatrimonio: DateTime.tryParse(
+        _texto(data['fechaMatrimonio'] ?? data['fecha_matrimonio']),
+      ),
       ciudadUbicacion: ciudad.isEmpty ? 'Ciudad pendiente' : ciudad,
       estadoActivo: _booleano(data['estado'], porDefecto: true),
       idFaseProyecto: _entero(

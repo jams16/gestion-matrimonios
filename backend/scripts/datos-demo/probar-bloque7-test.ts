@@ -1,0 +1,35 @@
+import { strict as assert } from 'node:assert';
+import { conectar } from './conexion';
+import { idDemo, leerConfiguracion, matrimoniosDemo } from './config';
+import { crearProyectosYEdt } from './bloque1-proyectos-edt';
+import { crearCronogramasDemo } from './bloque2-cronograma-timing';
+import { crearProveedoresDemo, directorioBase } from './bloque3-proveedores';
+import { crearPresupuestosDemo } from './bloque4-presupuesto';
+import { crearInvitadosDemo } from './bloque5-invitados';
+import { crearRiesgosDemo } from './bloque6-riesgos';
+import { crearNotificacionesDemo } from './bloque7-notificaciones';
+import { AlertasCronogramaService } from '../../src/modules/notificaciones/application/services/alertas-cronograma.service';
+
+async function main(){
+ const config=leerConfiguracion(process.argv.slice(2));if(config.base!=='gestion_matrimonios_test')throw new Error('Solo se permite gestion_matrimonios_test.');
+ const db=await conectar(config);const proyectos=matrimoniosDemo.map((_,i)=>idDemo(config.idWp,'proyecto',i));const proveedoresIds=directorioBase.flatMap(c=>c.nombres.map((_,i)=>idDemo(config.idWp,`b3-proveedor-${c.codigo}`,i)));const ids:string[]=[];
+ try{
+  assert.equal((await db.query('SELECT current_database() base')).rows[0].base,'gestion_matrimonios_test');
+  if((await db.query('SELECT 1 FROM public.gp_proyecto WHERE "idProyecto"=ANY($1::uuid[]) UNION ALL SELECT 1 FROM public.pv_proveedor WHERE id_proveedor=ANY($2::uuid[])',[proyectos,proveedoresIds])).rows.length)throw new Error('Existen datos demo previos.');
+  await db.query('BEGIN');
+  try{
+   const ahora=new Date(),matrimonios=await crearProyectosYEdt(db,config.idWp,ahora),cronogramas=await crearCronogramasDemo(db,matrimonios,ahora),proveedores=await crearProveedoresDemo(db,matrimonios,cronogramas),presupuestos=await crearPresupuestosDemo(db,matrimonios,cronogramas,proveedores,ahora),invitados=await crearInvitadosDemo(db,matrimonios,cronogramas,proveedores,presupuestos,ahora),riesgos=await crearRiesgosDemo(db,matrimonios,cronogramas,proveedores,presupuestos,invitados,ahora);
+   const contextos=await crearNotificacionesDemo(db,matrimonios,cronogramas,proveedores,presupuestos,invitados,riesgos,ahora);
+   for(const c of contextos){const n=c.resumen;ids.push(...c.notificaciones.map(x=>x.id));console.log(`${c.fase}: total=${n.total} cronograma=${n.cronograma} presupuesto=${n.presupuesto} riesgo=${n.riesgo} leídas=${n.leidas} noLeídas=${n.noLeidas} activas=${n.activas} históricas=${n.historicas} programadas=${n.programadas}`);assert.equal(new Set(c.notificaciones.map(x=>x.claveDeduplicacion)).size,n.total);assert(c.notificaciones.every(x=>x.idUsuario===config.idWp&&x.idProyecto===c.idProyecto&&x.fechaProgramada===null));}
+   assert.equal(contextos[0].resumen.total,0);assert(contextos.find(x=>x.fase==='MONITOREO_Y_CONTROL')!.resumen.noLeidas>0);assert(contextos.find(x=>x.fase==='EJECUCION')!.resumen.noLeidas>0);
+   const filas=await db.query(`SELECT n.*,d.id_actividad,d.id_hito,d.tipo_evento_cronograma,d.fecha_referencia,a.fecha_fin,a.estado estado_actividad,h.fecha_objetivo,h.estado estado_hito FROM public.nt_notificacion n JOIN public.nt_notificacion_cronograma d USING(id_notificacion) LEFT JOIN public.cr_actividad a ON a.id_actividad=d.id_actividad LEFT JOIN public.cr_hito h ON h.id_hito=d.id_hito WHERE n.id_proyecto=ANY($1::uuid[])`,[proyectos]);
+   const servicio=new AlertasCronogramaService();for(const x of filas.rows){assert.equal(x.id_usuario_destino,config.idWp);assert.equal(x.enviada_push,false);assert.equal(x.fecha_programada,null);const actividad=!!x.id_actividad;assert.notEqual(actividad,!!x.id_hito);const clase=servicio.clasificar(new Date(x.fecha_referencia),ahora);assert.equal(x.tipo_evento_cronograma,actividad?(clase==='VENCIDA'?'ACTIVIDAD_VENCIDA':'ACTIVIDAD_PROXIMA_VENCER'):(clase==='VENCIDA'?'HITO_VENCIDO':'HITO_PROXIMO'));assert(clase);assert(!['COMPLETADA','CANCELADA','NO_APLICA','COMPLETADO'].includes(actividad?x.estado_actividad:x.estado_hito));assert.equal(new Date(x.fecha_referencia).toISOString(),new Date(actividad?x.fecha_fin:x.fecha_objetivo).toISOString());}
+   const presup=await db.query(`SELECT n.id_proyecto,n.id_usuario_destino,n.enviada_push,d.*,p.monto_total,c.monto_asignado,(SELECT COALESCE(sum(CASE WHEN co.monto_real>0 THEN co.monto_real ELSE co.monto_estimado END),0) FROM public.pr_costo_proveedor co WHERE co.id_presupuesto=d.id_presupuesto AND co.activo AND (d.id_categoria_presupuesto IS NULL OR co.id_categoria_presupuesto=d.id_categoria_presupuesto)) calculado FROM public.nt_notificacion n JOIN public.nt_notificacion_presupuesto d USING(id_notificacion) JOIN public.pr_presupuesto p ON p.id_presupuesto=d.id_presupuesto LEFT JOIN public.pr_categoria_presupuesto c ON c.id_categoria_presupuesto=d.id_categoria_presupuesto WHERE n.id_proyecto=ANY($1::uuid[])`,[proyectos]);
+   for(const x of presup.rows){assert.equal(x.id_usuario_destino,config.idWp);assert.equal(x.enviada_push,false);const plan=Number(x.id_categoria_presupuesto===null?x.monto_total:x.monto_asignado);assert.equal(Number(x.monto_actual),Number(x.calculado));assert.equal(Number(x.monto_planificado),plan);assert.equal(Number(x.diferencia),Math.round((Number(x.calculado)-plan)*100)/100);assert(Number(x.diferencia)>0);}
+   const inconsistentes=await db.query(`SELECT n.id_notificacion FROM public.nt_notificacion n LEFT JOIN public.nt_notificacion_cronograma c USING(id_notificacion) LEFT JOIN public.nt_notificacion_presupuesto p USING(id_notificacion) LEFT JOIN public.nt_notificacion_riesgo r USING(id_notificacion) LEFT JOIN public.rg_riesgo rg ON rg.id_riesgo=r.id_riesgo LEFT JOIN public.rg_incidencia i ON i.id_incidencia=r.id_incidencia WHERE n.id_proyecto=ANY($1::uuid[]) AND (n.enviada_push OR n.fecha_programada IS NOT NULL OR n.id_usuario_destino<>$2 OR (CASE WHEN c.id_notificacion IS NULL THEN 0 ELSE 1 END+CASE WHEN p.id_notificacion IS NULL THEN 0 ELSE 1 END+CASE WHEN r.id_notificacion IS NULL THEN 0 ELSE 1 END)<>1 OR (r.id_notificacion IS NOT NULL AND (rg.id_proyecto<>n.id_proyecto OR (r.id_incidencia IS NOT NULL AND (i.id_riesgo<>r.id_riesgo OR i.fecha_incidencia>n.fecha_generacion)))))`,[proyectos,config.idWp]);assert.equal(inconsistentes.rows.length,0,JSON.stringify(inconsistentes.rows));
+   const repetidos=await crearNotificacionesDemo(db,matrimonios,cronogramas,proveedores,presupuestos,invitados,riesgos,ahora);assert(repetidos.every(c=>c.notificaciones.every(n=>!n.creada)));assert.deepEqual(repetidos.flatMap(c=>c.notificaciones.map(n=>n.id)),ids);
+  }finally{await db.query('ROLLBACK');}
+  const quedan=await db.query('SELECT 1 FROM public.gp_proyecto WHERE "idProyecto"=ANY($1::uuid[]) UNION ALL SELECT 1 FROM public.pv_proveedor WHERE id_proveedor=ANY($2::uuid[]) UNION ALL SELECT 1 FROM public.nt_notificacion WHERE id_notificacion=ANY($3::uuid[])',[proyectos,proveedoresIds,ids]);assert.equal(quedan.rows.length,0);console.log('Rollback comprobado; sin registros persistidos.');
+ }finally{await db.end();}
+}
+void main().catch(e=>{console.error(e instanceof Error?e.message:e);process.exitCode=1;});

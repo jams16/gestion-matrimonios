@@ -1,0 +1,39 @@
+import { strict as assert } from 'node:assert';
+import { conectar } from './conexion';
+import { idDemo, leerConfiguracion, matrimoniosDemo } from './config';
+import { crearProyectosYEdt } from './bloque1-proyectos-edt';
+import { crearCronogramasDemo } from './bloque2-cronograma-timing';
+import { crearProveedoresDemo, directorioBase } from './bloque3-proveedores';
+import { crearPresupuestosDemo } from './bloque4-presupuesto';
+import { crearInvitadosDemo } from './bloque5-invitados';
+import { crearRiesgosDemo, evaluarRiesgo } from './bloque6-riesgos';
+
+async function main() {
+ const config=leerConfiguracion(process.argv.slice(2));if(config.base!=='gestion_matrimonios_test')throw new Error('Solo se permite gestion_matrimonios_test.');
+ const db=await conectar(config);const proyectos=matrimoniosDemo.map((_,i)=>idDemo(config.idWp,'proyecto',i));const proveedoresIds=directorioBase.flatMap(c=>c.nombres.map((_,i)=>idDemo(config.idWp,`b3-proveedor-${c.codigo}`,i)));const riesgos:string[]=[],costos:string[]=[],actividades:string[]=[];
+ try {
+  assert.equal((await db.query('SELECT current_database() base')).rows[0].base,'gestion_matrimonios_test');
+  const previos=await db.query('SELECT 1 FROM public.gp_proyecto WHERE "idProyecto"=ANY($1::uuid[]) UNION ALL SELECT 1 FROM public.pv_proveedor WHERE id_proveedor=ANY($2::uuid[])',[proyectos,proveedoresIds]);if(previos.rows.length)throw new Error('Hay datos demo previos; prueba cancelada.');
+  const catalogo=await db.query('SELECT count(*)::int n FROM public.rg_plantilla_riesgo WHERE activo');const catalogoMit=await db.query('SELECT count(*)::int n FROM public.rg_plantilla_mitigacion WHERE activo');const catalogoPlanes=await db.query('SELECT count(*)::int n FROM public.rg_plantilla_plan WHERE activo');console.log(`Plantillas activas: ${catalogo.rows[0].n}; mitigaciones: ${catalogoMit.rows[0].n}; planes: ${catalogoPlanes.rows[0].n}.`);
+  await db.query('BEGIN');
+  try {
+   const matrimonios=await crearProyectosYEdt(db,config.idWp),cronogramas=await crearCronogramasDemo(db,matrimonios),proveedores=await crearProveedoresDemo(db,matrimonios,cronogramas),presupuestos=await crearPresupuestosDemo(db,matrimonios,cronogramas,proveedores),invitados=await crearInvitadosDemo(db,matrimonios,cronogramas,proveedores,presupuestos),contextos=await crearRiesgosDemo(db,matrimonios,cronogramas,proveedores,presupuestos,invitados);
+   for(const c of contextos){
+    riesgos.push(...c.riesgos.map(x=>x.id));costos.push(...c.costos.map(x=>x.idCostoPresupuesto));actividades.push(...c.actividades.map(x=>x.id));
+    const niveles=['BAJO','MEDIO','ALTO'].map(n=>c.riesgos.filter(r=>r.severidad===n).length),medidas=c.riesgos.flatMap(r=>r.mitigaciones),planes=c.riesgos.flatMap(r=>r.planes),inc=c.riesgos.flatMap(r=>r.incidencias);
+    console.log(`${c.fase}: catálogo=${c.riesgos.filter(x=>x.idPlantilla).length} personalizados=${c.riesgos.filter(x=>!x.idPlantilla).length} riesgos=${c.riesgos.length} bajo/medio/alto=${niveles.join('/')} identificados=${c.riesgos.filter(x=>x.estado==='IDENTIFICADO').length} conMedidasAplicadas=${c.riesgos.filter(x=>x.mitigaciones.some(m=>m.estado==='APLICADA')).length} medidas sugeridas/aplicadas/descartadas=${['SUGERIDA','APLICADA','DESCARTADA'].map(x=>medidas.filter(m=>m.estado===x).length).join('/')} planes=${planes.length} incidencias=${inc.length} atendidas=${inc.filter(x=>x.atendida).length} activaciones=${inc.filter(x=>x.activacion).length} actividades=${c.actividades.length} gastos=${c.costos.length} monto=${c.costos.reduce((s,x)=>s+x.monto,0)} comprometido=${c.presupuesto.antes.comprometido}->${c.presupuesto.despues.comprometido} pagado=${c.presupuesto.antes.pagado}->${c.presupuesto.despues.pagado} sobrecosto=${c.presupuesto.sobrecostoAntes}->${c.presupuesto.sobrecostoDespues}`);
+    for(const r of c.riesgos){assert.equal(evaluarRiesgo(r.probabilidad,r.impacto).severidad,r.severidad);assert.equal(new Set(r.planes.map(p=>p.alternativa)).size,r.planes.length);assert(r.mitigaciones.length>0);if(c.fase!=='INICIO')assert.deepEqual(r.planes.map(p=>p.alternativa),['PLAN_A','PLAN_B','PLAN_C']);for(const inc of r.incidencias)assert(new Date(inc.fecha)<=new Date());}
+    if(c.presupuesto.id){const real=await db.query(`SELECT COALESCE(sum(CASE WHEN monto_real>0 THEN monto_real ELSE monto_estimado END),0)::numeric comprometido,COALESCE(sum(monto_real),0)::numeric real FROM public.pr_costo_proveedor WHERE id_presupuesto=$1 AND activo`,[c.presupuesto.id]);const pago=await db.query('SELECT COALESCE(sum(p.monto),0)::numeric pagado FROM public.pr_pago p JOIN public.pr_costo_proveedor c ON c.id_costo=p.id_costo WHERE c.id_presupuesto=$1 AND p.activo AND c.activo',[c.presupuesto.id]);assert.equal(Number(real.rows[0].comprometido),c.presupuesto.despues.comprometido);assert.equal(Number(real.rows[0].real),c.presupuesto.despues.real);assert.equal(Number(pago.rows[0].pagado),c.presupuesto.despues.pagado);}
+   }
+   const monitor=contextos.find(x=>x.fase==='MONITOREO_Y_CONTROL')!;assert.equal(new Set(monitor.riesgos.map(r=>r.severidad)).size,3);assert(new Set(monitor.riesgos.map(r=>`${r.probabilidad}-${r.impacto}`)).size>4);assert(monitor.riesgos.filter(r=>r.idPlantilla!==null).length<catalogo.rows[0].n);
+   const ejecucion=contextos.find(x=>x.fase==='EJECUCION')!;assert(ejecucion.costos.length&&ejecucion.alertas.incidencias.length&&ejecucion.alertas.planesActivados.length);assert(ejecucion.presupuesto.sobrecostoDespues>ejecucion.presupuesto.sobrecostoAntes);
+   const errores=await db.query(`SELECT 'costo' tipo FROM public.rg_costo_riesgo c JOIN public.rg_riesgo r ON r.id_riesgo=c.id_riesgo JOIN public.rg_incidencia i ON i.id_incidencia=c.id_incidencia JOIN public.pr_costo_proveedor p ON p.id_costo=c.id_costo_presupuesto JOIN public.pr_presupuesto pr ON pr.id_presupuesto=p.id_presupuesto WHERE r.id_proyecto=ANY($1::uuid[]) AND (i.id_riesgo<>r.id_riesgo OR pr.id_matrimonio<>r.id_matrimonio OR c.monto<>p.monto_real)
+   UNION ALL SELECT 'activacion' FROM public.rg_activacion_plan a JOIN public.rg_plan_contingencia p ON p.id_plan_contingencia=a.id_plan_contingencia JOIN public.rg_incidencia i ON i.id_incidencia=a.id_incidencia JOIN public.rg_riesgo r ON r.id_riesgo=p.id_riesgo WHERE r.id_proyecto=ANY($1::uuid[]) AND i.id_riesgo<>r.id_riesgo
+   UNION ALL SELECT 'plantilla duplicada' FROM public.rg_riesgo r WHERE r.id_proyecto=ANY($1::uuid[]) AND r.id_plantilla_riesgo IS NOT NULL GROUP BY r.id_proyecto,r.id_plantilla_riesgo HAVING count(*)>1
+   UNION ALL SELECT 'mitigacion' FROM public.rg_mitigacion_riesgo m JOIN public.rg_riesgo r ON r.id_riesgo=m.id_riesgo JOIN public.rg_plantilla_mitigacion t ON t.id_plantilla_mitigacion=m.id_plantilla_mitigacion WHERE r.id_proyecto=ANY($1::uuid[]) AND (t.id_plantilla_riesgo<>r.id_plantilla_riesgo OR (t."severidadMinima" IS NOT NULL AND t."severidadMinima"<>r.severidad))
+   UNION ALL SELECT 'notificacion' FROM public.nt_notificacion_riesgo n JOIN public.rg_riesgo r ON r.id_riesgo=n.id_riesgo WHERE r.id_proyecto=ANY($1::uuid[])`,[proyectos]);assert.equal(errores.rows.length,0,JSON.stringify(errores.rows));
+  } finally {await db.query('ROLLBACK');}
+  const quedan=await db.query('SELECT 1 FROM public.gp_proyecto WHERE "idProyecto"=ANY($1::uuid[]) UNION ALL SELECT 1 FROM public.pv_proveedor WHERE id_proveedor=ANY($2::uuid[]) UNION ALL SELECT 1 FROM public.rg_riesgo WHERE id_riesgo=ANY($3::uuid[]) UNION ALL SELECT 1 FROM public.pr_costo_proveedor WHERE id_costo=ANY($4::uuid[]) UNION ALL SELECT 1 FROM public.cr_actividad WHERE id_actividad=ANY($5::uuid[])',[proyectos,proveedoresIds,riesgos,costos,actividades]);assert.equal(quedan.rows.length,0);console.log('Rollback comprobado; sin registros persistidos.');
+ } finally {await db.end();}
+}
+void main().catch(e=>{console.error(e instanceof Error?e.message:e);process.exitCode=1;});

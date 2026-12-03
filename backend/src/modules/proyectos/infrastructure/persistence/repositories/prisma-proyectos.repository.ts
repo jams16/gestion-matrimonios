@@ -281,7 +281,11 @@ export class PrismaProyectosRepository implements ProyectosRepository {
       })
       .sort((a, b) =>
         this.compararFechas(a.fechaMatrimonio, b.fechaMatrimonio),
-      );
+      )
+      .map((resumen) => ({
+        ...resumen,
+        fechaMatrimonio: resumen.fechaMatrimonio?.toString() ?? null,
+      }));
   }
 
   async usuarioExiste(id: number): Promise<boolean> {

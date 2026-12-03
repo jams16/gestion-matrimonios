@@ -38,6 +38,10 @@
     "test:proveedores": "node --experimental-vm-modules node_modules/jest/bin/jest.js --runInBand src/modules/proveedores/application/use-cases/proveedores.use-cases.spec.ts",
     "test:manual:gestion-cronograma": "node -r ts-node/register scripts/ejecutar-gestion-cronograma-manual.ts",
     "datos-base:restaurar": "node -r ts-node/register scripts/restaurar-datos-base.ts",
+    "datos-demo:generar": "node -r ts-node/register scripts/datos-demo/generar-demo.ts",
+    "datos-demo:verificar": "node -r ts-node/register scripts/datos-demo/verificar-demo.ts",
+    "datos-demo:limpiar": "node -r ts-node/register scripts/datos-demo/limpiar-demo.ts",
+    "datos-demo:probar": "node -r ts-node/register scripts/datos-demo/probar-integracion-test.ts",
     "db:migrate:base": "pnpm.cmd exec prisma db migrate && pnpm.cmd datos-base:restaurar",
     "postinstall": "prisma skills sync || exit 0"
   },

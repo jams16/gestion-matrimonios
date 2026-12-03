@@ -84,6 +84,21 @@ Instala y verifica:
     pnpm test -- --runInBand
     pnpm start:dev
 
+    Generar los seis matrimonios
+    pnpm.cmd datos-demo:generar --wp=1 --base=gestion_matrimonios_test --confirmar=GENERAR
+
+
+    Verificar los datos generados
+    pnpm.cmd datos-demo:verificar --wp=1 --base=gestion_matrimonios_test
+
+
+    Inspeccionar la limpieza (sin eliminar)
+    pnpm.cmd datos-demo:limpiar --wp=1 --base=gestion_matrimonios_test --simular
+
+
+    Eliminar los datos de demostración
+    pnpm.cmd datos-demo:limpiar --wp=1 --base=gestion_matrimonios_test --confirmar=ELIMINAR
+
 La migración aplica solo cambios pendientes y no borra datos. El resultado esperado de migration status es Up to date. Al arrancar Nest debe aparecer SMTP conectado correctamente.
 
 ## Configurar frontend

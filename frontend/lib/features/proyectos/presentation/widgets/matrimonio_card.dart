@@ -66,9 +66,7 @@ class MatrimonioCard extends StatelessWidget {
                           label: matrimonio.ciudadUbicacion,
                         ),
                         const SizedBox(height: AppSpacing.sm),
-                        _ProgresoFases(
-                          completadas: matrimonio.progresoFases,
-                        ),
+                        _ProgresoFases(completadas: matrimonio.progresoFases),
                         const SizedBox(height: AppSpacing.sm),
                         _EstadoChip(
                           fase: matrimonio.etiquetaProgreso,
@@ -97,9 +95,21 @@ class MatrimonioCard extends StatelessWidget {
 
   static String _formatearFecha(DateTime? fecha) {
     if (fecha == null) return 'Fecha pendiente';
-    final dia = fecha.day.toString().padLeft(2, '0');
-    final mes = fecha.month.toString().padLeft(2, '0');
-    return '$dia/$mes/${fecha.year}';
+    const meses = [
+      'ENE.',
+      'FEB.',
+      'MAR.',
+      'ABR.',
+      'MAY.',
+      'JUN.',
+      'JUL.',
+      'AGO.',
+      'SET.',
+      'OCT.',
+      'NOV.',
+      'DIC.',
+    ];
+    return '${fecha.day} de ${meses[fecha.month - 1]} del ${fecha.year}';
   }
 }
 
