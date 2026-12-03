@@ -21,6 +21,7 @@ import '../../infrastructure/auth_session.dart';
 import '../../../cronograma/infrastructure/cronograma_api.dart';
 import '../../../presupuesto/infrastructure/presupuesto_api.dart';
 import '../../../riesgos/infrastructure/riesgos_api.dart';
+import '../../../home/presentation/home_page.dart';
 
 class InicioPage extends StatefulWidget {
   const InicioPage({
@@ -295,6 +296,9 @@ class _InicioPageState extends State<InicioPage> {
   Widget _contenido() {
     if (widget.contenidoExtra != null) {
       return widget.contenidoExtra!;
+    }
+    if (_seccionActual == 0) {
+      return HomePage(idProyecto: AuthSession.idProyectoActivo);
     }
     if (_seccionActual == 1 && widget.contenidoPlan != null) {
       return widget.contenidoPlan!;
